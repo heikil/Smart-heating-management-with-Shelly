@@ -115,6 +115,17 @@ let _ = {
 };
 let cntr = 0;    //counter for async functions
 
+/*
+Short variable name mappings (keeps names <= 4 chars to follow earlier convention):
+ slotsPerHour   -> sPHr
+ slotsPerPeriod -> sPPr
+ numSlotsToHeat -> nSlt
+ times          -> tims
+ uniqueTimes    -> uTms
+ entry          -> ent
+ _.scIds        -> _.scs
+*/
+
 function dtVc() {
     return [
         {
@@ -282,7 +293,7 @@ function kvsC() {
 }
 // Get KVS SystemData into memory
 function memS(dt) {
-    s.exSc = dt.ExistingSchedule;
+    s.exSc = dt.ExistingSchedule || [];
     s.vers = dt.Version;
     return s;
 }
@@ -589,11 +600,12 @@ function gEle() {
             raw.push(row);
             aPos = body.indexOf("\n", aPos);
         }
-        //if elering API returns less than 24 rows, the script will try to download the data again after set of minutes
-        if (raw.length < 24) {
-            hErr("Elering API didn't return prices, check again in " + _.freq / 60 + " min.");
+        if (raw.length < 24 || (raw.length > 24 && raw.length !== 96)) {
+            hErr("Unexpected number of price entries: " + raw.length + ", expected 24 or 96");
             return;
         }
+            let sPHr = raw.length / 24; // slotsPerHour -> sPHr
+            _.tmr = 60 / sPHr;
         //store the timestamp into memory
         _.tsPr = Math.floor(Date.now() / 1000.0);
         print(_.pId, "We got market prices from Elering ", new Date().toString());
@@ -605,38 +617,39 @@ function gEle() {
                 let pric = raw[a][1];
                 let fee = fFee(ts);
                 if (pric - fee < c.lowR) { //if price - transferFee is less than min price
-                    eler.push([new Date(ts * 1000).getHours(), pric]);
-                    print(_.pId, "Energy price ", pric - fee, " EUR/MWh at ", new Date(ts * 1000).getHours() + ":00 is less than min price and used for heating.");
+                    eler.push([ts, pric]);
+                    print(_.pId, "Energy price ", pric - fee, " EUR/MWh at ", new Date(ts * 1000).toISOString().slice(11,16) + " is less than min price and used for heating.");
                 }
             }
             if (!eler.length) {
                 print(_.pId, "No energy prices below min price level. No heating.");
             }
-        } else {    // Calculate schedules based on the cheap hours in the heating period.
+        } else {    // Calculate schedules based on the cheap slots in the heating period.
             let numP = Math.ceil((new Date().getHours() % 23 + 2) / c.tPer);    //finds the current period for forecast calculation    
 
-            // Create an array for each heating period, sort, and push the prices 
+            // Create an array for each heating period, sort, and push the prices
+            let sPPr = c.tPer * sPHr; // slotsPerPeriod -> sPPr
             for (let i = 0; i < _.cPer; i++) {                              //loop through the periods
                 if (c.isFc && (i + 1) != numP) { continue; }                //use only the current period in case of forecast, skip the rest
-                let hPer = (i + 1) * c.tPer > 24 ? 24 : (i + 1) * c.tPer;   //finds the end of the period
-                let oneP = [];
-                for (let j = i * c.tPer; j < hPer; j++) {                   //finds the prices in the period
-                    oneP.push(raw[j]);                                      //copy the price to the new array
-                }
+                let startSlot = i * sPPr;
+                let endSlot = Math.min((i + 1) * sPPr, raw.length);
+                let oneP = raw.slice(startSlot, endSlot);
                 oneP = srAr(oneP, 1); //sort by price
-                let hHrs = oneP.length < _.hTim ? oneP.length : _.hTim;     //finds max hours to heat in that period 
+                let nSlt = _.hTim * sPHr; // numSlotsToHeat -> nSlt
+
+                let hHrs = Math.min(oneP.length, nSlt);     //finds max slots to heat in that period
 
                 for (let a = 0; a < oneP.length; a++) {
                     let ts = oneP[a][0];
                     let pric = oneP[a][1];
                     let fee = fFee(ts);
                     if ((a < hHrs || pric - fee < c.lowR) && !(pric - fee > c.higR)) {
-                        eler.push([new Date((ts) * 1000).getHours(), pric]);
+                        eler.push([ts, pric]);
                     }
                 }
             }
             if (!eler.length) {
-                print(_.pId, "Current configuration does not permit heating during any hours; it is likely that the AlwaysOffPrice value is set too low.")
+                print(_.pId, "Current configuration does not permit heating during any slots; it is likely that the AlwaysOffPrice value is set too low.")
             }
         }
         c.pack, raw = null;
@@ -702,7 +715,7 @@ function fFee(epoch) {
 
 // Set countdown timer to flip Shelly status
 function fTmr() {
-    const timr = c.tmr * 60 + 2; //+2sec to remove flap between continous heating hours
+    const timr = _.tmr * 60 + 2; //+2sec to remove flap between continous heating slots
     Shelly.call("Switch.SetConfig", {
         id: c.rId,
         config: {
@@ -715,69 +728,199 @@ function fTmr() {
 }
 // Delete the existing schedule if it exists
 function fdSc(eler) {
-    cntr = 1;
-    Shelly.call("Schedule.Delete", { id: s.exSc }, function () {
-        cntr--;
-    });
+    cntr = 0;
+    if (Array.isArray(s.exSc)) {
+        for (var i = 0; i < s.exSc.length; i++) {
+            var id = s.exSc[i];
+            cntr++;
+            Shelly.call("Schedule.Delete", { id: id }, function () {
+                cntr--;
+            });
+        }
+    } else if (s.exSc) {
+        cntr++;
+        Shelly.call("Schedule.Delete", { id: s.exSc }, function () {
+            cntr--;
+        });
+    }
     wait([fScd, eler]);
 }
 
-// Create a new schedule with the advanced timespec to cover all the hours within the same schedule item
+// Create a new schedule with the advanced timespec to cover all the slots within the same schedule item
 function fScd(eler) {
-    cntr = 1;
+    cntr = 0;
     if (eler === undefined || eler.length == 0) {
-        print(_.pId, "No heating calculated for any hours with the current configuration.")
+        print(_.pId, "No heating calculated for any slots with the current configuration.")
         fKvs();
         return;
     }
-    // Sort the heating by hour
     let sArr = srAr(eler, 0);
     eler = [];
-    _.scId = 0;
-    let hArr = [];
-    let pArr = [];
+    let tims = [];
     for (let i = 0; i < sArr.length; i++) {
-        let hr = sArr[i][0];
-        hArr.push(hr);
-        let t = hr < 10 ? "0" + hr : hr;
-        pArr.push(t + ":00 (" + sArr[i][1] + ")");
+        let ts = sArr[i][0];
+        let hr = new Date(ts * 1000).getHours();
+        let min = new Date(ts * 1000).getMinutes();
+        tims.push(hr * 100 + min);
     }
-    const hrs = hArr.join(",");     //create timespec
-    const pric = pArr.join(", ");   //create hours (prices) for print
-    Shelly.call("Schedule.Create", {
-        enable: true,
-        timespec: "0 0 " + hrs + " * * *",
-        calls: [{
-            method: "Switch.Set",
-            params: {
-                id: c.rId,
-                on: !c.Inv
-            }
-        }]
-    }, function (res, err, msg) {
-        if (err !== 0) {
-            print(_.pId, "Scheduler not created:", err, msg);
-        } else {
-            _.scId = res.id; //last scheduleID to store in KVS
+    // create unique list of times (Shelly JS: no Set, no Array.from)
+    let uTms = [];
+    for (let i = 0; i < tims.length; i++) {
+        let v = tims[i];
+        let found = false;
+        for (let j = 0; j < uTms.length; j++) {
+            if (uTms[j] === v) { found = true; break; }
         }
-        cntr--;
-    });
-    print(_.pId, "Heating will be turned on to following hours 'HH:mm (EUR/MWh Energy Price + Transmission)':\n", pric);
-    wait(fKvs);
+        if (!found) uTms.push(v);
+    }
+    // simple numeric sort (ascending) - avoid native sort for compatibility
+    for (let i = 0; i < uTms.length - 1; i++) {
+        for (let j = i + 1; j < uTms.length; j++) {
+            if (uTms[i] > uTms[j]) {
+                let tmp = uTms[i];
+                uTms[i] = uTms[j];
+                uTms[j] = tmp;
+            }
+        }
+    }
+    var pArr = [];
+    for (var ix = 0; ix < uTms.length; ix++) {
+        var t = uTms[ix];
+        var hr = Math.floor(t / 100);
+        var min = t % 100;
+        // find corresponding entry in sArr
+        var ent = null;
+        for (var si = 0; si < sArr.length; si++) {
+            var hh = new Date(sArr[si][0] * 1000).getHours();
+            var mm = new Date(sArr[si][0] * 1000).getMinutes();
+            if (hh === hr && mm === min) { ent = sArr[si]; break; }
+        }
+        var pStr = ent ? ent[1] : "-";
+    pArr.push((hr < 10 ? "0" + hr : hr) + ":" + (min < 10 ? "0" + min : min) + " (" + pStr + ")");
+    }
+    var pric = pArr.join(", ");
+    print(_.pId, "Heating will be turned on at following times 'HH:MM (EUR/MWh Energy Price + Transmission)':\n", pric);
+    // Group unique times by minute to reduce number of Schedule.Create calls
+    _.scs = [];
+    var mMap = {};
+    for (var ii = 0; ii < uTms.length; ii++) {
+        var tt = uTms[ii];
+        var hr = Math.floor(tt / 100);
+        var min = tt % 100;
+        if (!mMap[min]) mMap[min] = [];
+        // add hour if not present
+        var alrd = false;
+        for (var hh = 0; hh < mMap[min].length; hh++) {
+            if (mMap[min][hh] === hr) { alrd = true; break; }
+        }
+        if (!alrd) mMap[min].push(hr);
+    }
+
+    // build schedule list (each entry: {min: number, hrs: [hours]})
+    var sLst = [];
+    for (var m in mMap) {
+        if (mMap.hasOwnProperty(m)) {
+            sLst.push({ min: Number(m), hrs: mMap[m] });
+        }
+    }
+
+    // create schedules sequentially (one Shelly.call at a time) to avoid "Too many calls in progress"
+    function cSc(list) {
+        if (!list || list.length === 0) {
+            wait(fKvs);
+            return;
+        }
+        var it = list.splice(0, 1)[0];
+        // sort hours ascending
+        for (var i1 = 0; i1 < it.hrs.length - 1; i1++) {
+            for (var j1 = i1 + 1; j1 < it.hrs.length; j1++) {
+                if (it.hrs[i1] > it.hrs[j1]) { var tmp2 = it.hrs[i1]; it.hrs[i1] = it.hrs[j1]; it.hrs[j1] = tmp2; }
+            }
+        }
+        var hStr = it.hrs.join(",");
+        cntr++;
+        Shelly.call("Schedule.Create", {
+            enable: true,
+            timespec: "0 " + it.min + " " + hStr + " * * *",
+            calls: [{ method: "Switch.Set", params: { id: c.rId, on: !c.Inv } }]
+        }, function (res, err, msg) {
+            if (err !== 0) {
+                print(_.pId, "Scheduler not created:", err, msg);
+            } else {
+                _.scs.push(res.id);
+            }
+            cntr--;
+            // wait small delay before next call
+            // After creating the ON schedule, create corresponding OFF schedule(s) explicitly
+            // so the schedule UI shows the off time (calculate end times based on _.tmr)
+            var dur = _.tmr; // duration in minutes per slot (15 or 60)
+            var offMap = {};
+            for (var oi = 0; oi < it.hrs.length; oi++) {
+                var oh = it.hrs[oi];
+                var endMin = it.min + dur;
+                var addHr = Math.floor(endMin / 60);
+                var m = endMin % 60;
+                var h = (oh + addHr) % 24;
+                if (!offMap[m]) offMap[m] = [];
+                // add hour if not present
+                var al = false;
+                for (var ph = 0; ph < offMap[m].length; ph++) { if (offMap[m][ph] === h) { al = true; break; } }
+                if (!al) offMap[m].push(h);
+            }
+            var offLst = [];
+            for (var om in offMap) {
+                if (offMap.hasOwnProperty(om)) {
+                    offLst.push({ min: Number(om), hrs: offMap[om] });
+                }
+            }
+            // helper to create schedules for a small list (serialized)
+            function cCr(creList, next) {
+                if (!creList || creList.length === 0) { next(); return; }
+                var it2 = creList.splice(0, 1)[0];
+                // sort hours
+                for (var ii2 = 0; ii2 < it2.hrs.length - 1; ii2++) {
+                    for (var jj2 = ii2 + 1; jj2 < it2.hrs.length; jj2++) {
+                        if (it2.hrs[ii2] > it2.hrs[jj2]) { var tmp3 = it2.hrs[ii2]; it2.hrs[ii2] = it2.hrs[jj2]; it2.hrs[jj2] = tmp3; }
+                    }
+                }
+                var hrs2 = it2.hrs.join(",");
+                cntr++;
+                Shelly.call("Schedule.Create", {
+                    enable: true,
+                    timespec: "0 " + it2.min + " " + hrs2 + " * * *",
+                    calls: [{ method: "Switch.Set", params: { id: c.rId, on: c.Inv } }]
+                }, function (r2, e2, m2) {
+                    if (e2 === 0) { _.scs.push(r2.id); }
+                    cntr--;
+                    // avoid Array.concat since some Shelly runtimes lack it
+                    Timer.set(500, false, function () { cCr(creList, next); });
+                });
+            }
+            // if there are off entries for this ON schedule, create them first, then continue with remaining ON list
+            if (offLst.length > 0) {
+                // cCr expects a list; pass a shallow copy
+                cCr(offLst.slice(0), function () { Timer.set(500, false, cSc, list); });
+            } else {
+                Timer.set(500, false, cSc, list);
+            }
+        });
+    }
+
+    cSc(sLst);
 }
 
 // Store the schedulerID, version and last calculation to KVS to have them in case of power outage
 function fKvs() {
     cntr = 1;
     s.last = new Date().toString();
-    s.exSc = _.scId;
+    s.exSc = _.scs;
     s.vers = _.newV;
     Shelly.call("KVS.set", { key: "SmartHeatingSys" + _.sId, value: JSON.stringify(kvsS()) },
         function () {
             cntr--;
         });
     s.last = null;
-    print(_.pId, "Script v", _.newV, (_.scId > 0 ? " created a schedule with ID:" + _.scId : "") + ", next heating calculation at", nxHr(1) + (_.updD < 10 ? ":0" : ":") + _.updD);
+    print(_.pId, "Script v", _.newV, (_.scs.length > 0 ? " created " + _.scs.length + " schedules" : "") + ", next heating calculation at", nxHr(1) + (_.updD < 10 ? ":0" : ":") + _.updD);
     wait(f_Wd);
 }
 
@@ -946,7 +1089,25 @@ function putC(res, err, msg, data) {
     if (err !== 0) {
         print(_.pId, "Watchdog script not created:", msg, ". Schedule will not be deleted if heating script is stopped or deleted.");
     } else {
-        let code = 'let scId=0;function strt(){Shelly.call("KVS.Get",{key:"SmartHeatingSys"+scId},(function(e){e&&delS(JSON.parse(e.value))}))}function delS(e){Shelly.call("Schedule.Delete",{id:e.ExistingSchedule},(function(e,t,d,l){0!==t?print("Script #"+scId,"schedule ",l.id," deletion by watchdog failed."):print("Script #"+scId,"schedule ",l.id," deleted by watchdog.")}),{id:e.ExistingSchedule}),updK(e)}function updK(e){e.ExistingSchedule=0,Shelly.call("KVS.set",{key:"SmartHeatingSys"+scId,value:JSON.stringify(e)})}Shelly.addStatusHandler((function(e){"script"!==e.name||e.delta.running||(scId=e.id,strt())}));'
+          /* Use a compact, ES5-compatible watchdog script to avoid runtime parser issues on some Shelly devices.
+              Build the code as an array of short lines and join them to avoid extremely long single-line literals
+              and to avoid arrow functions which older Shelly runtimes may not support. */
+          var wc = [];
+          wc.push("var scId = 0;");
+          wc.push("function strt(){ Shelly.call('KVS.Get', { key: 'SmartHeatingSys' + scId }, function(res){ if (res) delS(JSON.parse(res.value)); }); }");
+          wc.push("function delS(e){");
+          wc.push("  if (Array.isArray(e.ExistingSchedule)){");
+          wc.push("    for (var i = 0; i < e.ExistingSchedule.length; i++){");
+          wc.push("      (function(id){ Shelly.call('Schedule.Delete', { id: id }, function(res, err){ if (err !== 0) print('Script #' + scId, 'schedule ', id, ' deletion by watchdog failed.'); else print('Script #' + scId, 'schedule ', id, ' deleted by watchdog.'); }, { id: id }); })(e.ExistingSchedule[i]);");
+          wc.push("    }");
+          wc.push("  } else if (e.ExistingSchedule){");
+          wc.push("    Shelly.call('Schedule.Delete', { id: e.ExistingSchedule }, function(res, err){ if (err !== 0) print('Script #' + scId, 'schedule ', e.ExistingSchedule, ' deletion by watchdog failed.'); else print('Script #' + scId, 'schedule ', e.ExistingSchedule, ' deleted by watchdog.'); }, { id: e.ExistingSchedule });");
+          wc.push("  }");
+          wc.push("  updK(e);");
+          wc.push("}");
+          wc.push("function updK(e){ e.ExistingSchedule = []; Shelly.call('KVS.set', { key: 'SmartHeatingSys' + scId, value: JSON.stringify(e) }); }");
+          wc.push("Shelly.addStatusHandler(function(st){ if (st && st.name === 'script' && st.delta && !st.delta.running){ scId = st.id; strt(); } });");
+          var code = wc.join('\n');
         const id = res.id > 0 ? res.id : data.id;   //get the script ID
         Shelly.call('Script.PutCode', { id: id, code: code }, function (res, err, msg, data) {
             if (err === 0) {
