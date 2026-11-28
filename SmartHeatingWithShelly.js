@@ -16,72 +16,7 @@ The script executes daily after 21:45 to establish heating timeslots for the fol
 Elektrilevi https://elektrilevi.ee/en/vorguleping/vorgupaketid/eramu 
 Imatra https://imatraelekter.ee/vorguteenus/vorguteenuse-hinnakirjad/
 */
-function pack() {
-    return {
-        VORK1: { dRt: 77.2, nRt: 77.2, dMRt: 77.2, hMRt: 77.2 },
-        VORK2: { dRt: 60.7, nRt: 35.1, dMRt: 60.7, hMRt: 35.1 },
-        VORK4: { dRt: 36.9, nRt: 21, dMRt: 36.9, hMRt: 21 },
-        VORK5: { dRt: 52.9, nRt: 30.3, dMRt: 81.8, hMRt: 47.4 },
-        PARTN24: { dRt: 60.7, nRt: 60.7, dMRt: 60.7, hMRt: 60.7 },
-        PARTN24PL: { dRt: 38.6, nRt: 38.6, dMRt: 38.6, hMRt: 38.6 },
-        PARTN12: { dRt: 72.4, nRt: 42, dMRt: 72.4, hMRt: 42 },
-        PARTN12PL: { dRt: 46.4, nRt: 27.1, dMRt: 46.4, hMRt: 27.1 },
-        NONE: { dRt: 0, nRt: 0, dMRt: 0, hMRt: 0 },
-    }
-}
-// Low-level helpers to parse Elering JSON text with minimal allocations
-// Kept at top-level so they are not re-created on every HTTP callback.
-function readNum(s, i) {
-    var L = s.length;
-    // skip to number start
-    while (i < L) {
-        var c = s.charCodeAt(i);
-        if ((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46) break; // 0-9, -, +, .
-        i++;
-    }
-    if (i >= L) return null;
-    var start = i;
-    while (i < L) {
-        var c2 = s.charCodeAt(i);
-        // digits, sign, dot, exponent letters
-        if ((c2 >= 48 && c2 <= 57) || c2 === 45 || c2 === 43 || c2 === 46 || c2 === 101 || c2 === 69) {
-            i++;
-        } else break;
-    }
-    var num = parseFloat(s.substring(start, i));
-    if (isNaN(num)) return null;
-    return { num: num, pos: i };
-}
 
-// Parse the Elering JSON response text and return an array of [timestamp, price+fee].
-// This scans the text and extracts only needed numeric values, avoiding a full JSON.parse().
-function parseEleringPrices(body) {
-    var raw = [];
-    if (!body || body.length === 0) return raw;
-    var pos = 0;
-    var tKey = "\"timestamp\"";
-    var pKey = "\"price\"";
-    while (true) {
-        var p = body.indexOf(tKey, pos);
-        if (p < 0) break;
-        var colon = body.indexOf(':', p + tKey.length);
-        if (colon < 0) break;
-        var r = readNum(body, colon + 1);
-        if (!r) break;
-        var ts = r.num;
-        pos = r.pos;
-        var p2 = body.indexOf(pKey, pos);
-        if (p2 < 0) break;
-        var colon2 = body.indexOf(':', p2 + pKey.length);
-        if (colon2 < 0) break;
-        var r2 = readNum(body, colon2 + 1);
-        if (!r2) break;
-        var pr = r2.num;
-        pos = r2.pos;
-        raw.push([ts, pr + fFee(ts)]);
-    }
-    return raw;
-}
 /****** INITIAL SETTINGS ******/
 /* 
 After the initial run, all user settings are stored in the Shelly 1) KVS or 2) Virtual components (in case virtual components are supported).
@@ -182,12 +117,6 @@ Short variable name mappings (keeps names <= 4 chars to follow earlier conventio
  _.scIds        -> _.scs
 */
 
-function dtVc() {
-    // Stub: virtual components are not used in KVS-only deployments.
-    // Returning an empty array saves memory on Gen2 devices while keeping
-    // the function available for compatibility.
-    return [];
-}
 
 function strt() {
     sAut();
@@ -205,43 +134,18 @@ function sAut() {
     }
 }
 
-// check if Shelly supports Virtual components
-function isVC() {
-    const info = Shelly.getDeviceInfo();
-
-    if (c.mnKv === true) {
-        print(_.pId, "ManualKVS=true → forcing KVS mode");
-        return false;
-    }
-
-    // Gen4 ja Gen3 OK; Gen2 ainult Pro + min FW 1.4.3
-    const gen2ok = (info.gen === 2 && (info.app || "").substring(0, 3) === "Pro" && verC('1.4.3', info.ver));
-    return (info.gen === 4 || info.gen === 3 || gen2ok);
-}
-// compare Shelly FW versions
-function verC(old, newV) {
-    const oldP = old.split('.');
-    const newP = newV.split('.');
-    for (var i = 0; i < newP.length; i++) {
-        let a = ~~newP[i]; // parse int
-        let b = ~~oldP[i]; // parse int
-        if (a > b) return true;
-        if (a < b) return false;
-    }
-    return false;
-}
 // Get KVS ConfigurationData into memory
 function memC(dt) {
-    c.tPer = dt.tper;
-    c.hTim = dt.htim;
+    c.tPer = (typeof dt.tper === 'number' && dt.tper >= 0 && dt.tper <= 24) ? dt.tper : 24;
+    c.hTim = (typeof dt.htim === 'number' && dt.htim >= 0 && dt.htim <= 24) ? dt.htim : 10;
     c.isFc = dt.fcst === 1;
-    c.pack = dt.pack;
-    c.lowR = dt.lowp;
-    c.higR = dt.higp;
+    c.pack = (typeof dt.pack === 'string' && dt.pack) ? dt.pack : "VORK2";
+    c.lowR = (typeof dt.lowp === 'number') ? dt.lowp : 1;
+    c.higR = (typeof dt.higp === 'number') ? dt.higp : 300;
     c.Inv = dt.invr === 1;
-    c.rId = dt.rlay;
-    c.cnty = dt.cntr;
-    c.hCur = dt.hcur;
+    c.rId = (typeof dt.rlay === 'number') ? dt.rlay : 0;
+    c.cnty = (typeof dt.cntr === 'string' && dt.cntr) ? dt.cntr : "ee";
+    c.hCur = (typeof dt.hcur === 'number') ? dt.hcur : 0;
     c.mnKv = dt.mkvs === 1;
     c.dbgT = dt.dbgt === 1;
     return c;
@@ -358,122 +262,6 @@ function tKvs() {
     main();
 }
 
-// Get all virtual components and delete them all before new installation
-function gVc() {
-    // Virtual components are disabled in this KVS-only build. This function is a no-op.
-    print(_.pId, "gVc skipped: virtual components disabled");
-    wait(sGrp);
-}
-
-// Delete all virtual components for new installation only
-function dVc(vCom) {
-    if (cntr < 6 - 1) {
-        for (let i = 0; i < 1 && i < vCom.length; i++) {
-            let key = vCom.splice(0, 1)[0].key;
-            cntr++;
-            Shelly.call("Virtual.Delete", { key: key },
-                function (res, err, msg) {
-                    if (err === 0) {
-                        print(_.pId, "Clean Virtual Components");
-                    } else {
-                        print(_.pId, "Virtual component is not deleted: " + msg);
-                    }
-                    cntr--;
-                }
-            );
-        }
-    }
-    if (vCom.length > 0) {
-        Timer.set(1000, false, dVc, vCom);
-    } else {
-        wait([aVc, dtVc()]);
-    }
-}
-
-// Add all new virtual components
-function aVc(vCom) {
-    if (cntr < 6 - 1) {
-        for (let i = 0; i < 1 && i < vCom.length; i++) {
-            let comp = vCom.splice(0, 1)[0];
-            cntr++;
-            Shelly.call("Virtual.Add", { type: comp.type, id: comp.id, config: comp.config },
-                function (res, err, msg) {
-                    if (err === 0) {
-                        print(_.pId, "Added new virtual component: " + res.id);
-                    } else {
-                        print(_.pId, "Virtual component is not added: " + msg);
-                    }
-                    cntr--;
-                }
-            );
-        }
-    }
-    if (vCom.length > 0) {
-        Timer.set(1000, false, aVc, vCom);
-    } else {
-        wait(sGrp);
-    }
-}
-
-// Add virtual components to group
-function sGrp() {
-    let gCnf = {
-        id: 200,
-        value: [
-            "enum:200",
-            "number:200",
-            "boolean:200",
-            "number:203",
-            "enum:201",
-            "number:201",
-            "number:202",
-            "boolean:201",
-            "enum:202"
-        ]
-    };
-    Shelly.call("Group.Set", gCnf, function (res, err, msg) {
-        if (err !== 0) {
-            print(_.pId, "Group config is not set: " + msg);
-        }
-    });
-    rVc();
-}
-
-// Read all virtual components and store the values to memory
-function rVc() {
-    cntr++;
-    let mpVC = [
-        ["tPer", "enum:200"],
-        ["hTim", "number:200"],
-        ["isFc", "boolean:200"],
-        ["pack", "enum:201"],
-        ["lowR", "number:201"],
-        ["higR", "number:202"],
-        ["Inv", "boolean:201"],
-        ["cnty", "enum:202"],
-        ["hCur", "number:203"],
-    ];
-    Shelly.call("Shelly.GetComponents", { dynamic_only: true, include: ["status"] },
-        function (res, err) {
-            if (err === 0) {
-                let comp = res.components;
-                res = null;
-                if (comp && comp.length > 0) {
-                    for (let i = 0; i < mpVC.length; i++) {
-                        for (let j = 0; j < comp.length; j++) {
-                            if (mpVC[i][1] === comp[j].key) {
-                                c[mpVC[i][0]] = comp[j].status.value;
-                                break;
-                            }
-                        }
-                    }
-
-                }
-            }
-            cntr--;
-        });
-    wait(main);
-}
 
 // Main script where all the logic starts.
 function main() {
@@ -546,180 +334,180 @@ function gEle() {
     var lEpch = epch + gTz();
     var lNow = new Date(lEpch * 1000);
     // Compute local midnight epoch (seconds) for current local day by integer division
-    var lMidEp = Math.floor(lEpch / 86400) * 86400;
+    var lME = Math.floor(lEpch / 86400) * 86400;
     // compute local 22:00 start epoch (seconds). If current local time is >= 21:00, use today 22:00, else use yesterday 22:00
-    var sLEp;
+    var sLE;
     if (lNow.getHours() >= 21) {
-        sLEp = lMidEp + 22 * 3600; // today 22:00 local
+        sLE = lME + 22 * 3600; // today 22:00 local
     } else {
-        sLEp = lMidEp - 24 * 3600 + 22 * 3600; // yesterday 22:00 local
+        sLE = lME - 24 * 3600 + 22 * 3600; // yesterday 22:00 local
     }
-    var eLEp = sLEp + 24 * 3600;
+    var eLE = sLE + 24 * 3600;
     // If debug tomorrow, shift to next day's window
     if (c.dbgT) {
-        sLEp += 24 * 3600;
-        eLEp += 24 * 3600;
+        sLE += 24 * 3600;
+        eLE += 24 * 3600;
     }
     // convert local start/end to UTC epoch seconds expected by API (subtract timezone offset)
-    var sUEp = sLEp - gTz();
-    var eUEp = eLEp - gTz();
-    var dtSt = new Date(sUEp * 1000).toISOString().slice(0, 16) + "Z";
-    var dtEn = new Date(eUEp * 1000).toISOString().slice(0, 16) + "Z";
+    var sUE = sLE - gTz();
+    var eUE = eLE - gTz();
     if (c.dbgT) {
         var mode = c.dbgT ? "tomorrow" : "today";
-        print(_.pId, "Debug mode: fetching local 22:00->22:00 window for", mode + ":", dtSt, "->", dtEn);
+        print(_.pId, "Debug mode: fetching local 22:00->22:00 window for", mode + ":", new Date(sUE * 1000).toISOString().slice(0, 16) + "Z", "->", new Date(eUE * 1000).toISOString().slice(0, 16) + "Z");
     }
-    // Build Elering URL
-    let url = "https://dashboard.elering.ee/api/nps/price?fields=";
-    url += c.cnty + "&start=" + dtSt + "&end=" + dtEn;
-    print(_.pId, "Elering query: ", url);
 
-    Shelly.call("HTTP.GET", { url: url, timeout: 5, ssl_ca: "*" }, function (res, err) {
-        url = null;
-        if (err != 0 || res === null || res.code != 200 || !res.body) {
-            hErr("Elering HTTP.GET error, check again in " + _.freq / 60 + " min.");
-            return;
-        }
-        c.pack = (function(p){
-            if (p==='VORK2') return { dRt:60.7, nRt:35.1, dMRt:60.7, hMRt:35.1 };
-            if (p==='VORK1') return { dRt:77.2, nRt:77.2, dMRt:77.2, hMRt:77.2 };
-            if (p==='VORK4') return { dRt:36.9, nRt:21,   dMRt:36.9, hMRt:21   };
-            if (p==='VORK5') return { dRt:52.9, nRt:30.3, dMRt:81.8, hMRt:47.4 };
-            if (p==='PARTN24') return { dRt:60.7, nRt:60.7, dMRt:60.7, hMRt:60.7 };
-            if (p==='PARTN24PL') return { dRt:38.6, nRt:38.6, dMRt:38.6, hMRt:38.6 };
-            if (p==='PARTN12') return { dRt:72.4, nRt:42,   dMRt:72.4, hMRt:42   };
-            if (p==='PARTN12PL') return { dRt:46.4, nRt:27.1, dMRt:46.4, hMRt:27.1 };
-            return { dRt:0, nRt:0, dMRt:0, hMRt:0 };
-        })(c.pack);      //convert transfer fee to variable and load the data
+    if (c.pack==='VORK2') c.pack = { dRt:60.7, nRt:35.1, dMRt:60.7, hMRt:35.1 };
+    else if (c.pack==='VORK1') c.pack = { dRt:77.2, nRt:77.2, dMRt:77.2, hMRt:77.2 };
+    else if (c.pack==='VORK4') c.pack = { dRt:36.9, nRt:21,   dMRt:36.9, hMRt:21   };
+    else if (c.pack==='VORK5') c.pack = { dRt:52.9, nRt:30.3, dMRt:81.8, hMRt:47.4 };
+    else if (c.pack==='PARTN24') c.pack = { dRt:60.7, nRt:60.7, dMRt:60.7, hMRt:60.7 };
+    else if (c.pack==='PARTN24PL') c.pack = { dRt:38.6, nRt:38.6, dMRt:38.6, hMRt:38.6 };
+    else if (c.pack==='PARTN12') c.pack = { dRt:72.4, nRt:42,   dMRt:72.4, hMRt:42   };
+    else if (c.pack==='PARTN12PL') c.pack = { dRt:46.4, nRt:27.1, dMRt:46.4, hMRt:27.1 };
+    else c.pack = { dRt:0, nRt:0, dMRt:0, hMRt:0 };
 
-        // Low-allocation JSON handling: scan the response text for timestamp/price pairs
-        // to avoid creating a large parsed object that pushes memory over the limit.
-        let body = res.body;
-        res = null;
-        if (!body || body.length === 0) {
-            hErr("Elering response empty");
-            return;
+    // Always split into four 6-hour requests to reduce memory usage
+    var eler = [];
+    var tPP = [];
+    if (c.tPer > 0) {
+        for (var i = 0; i < _.cPer; i++) tPP[i] = [];
+    }
+    var mPP = c.tPer > 0 ? _.hTim * 4 : 0; // assume 15min slots, adjust based on heating hours
+    var pDr = c.tPer > 0 ? (eUE - sUE) / _.cPer : 0;
+    function aTT(ts, pr) {
+        if (c.tPer <= 0) return;
+        var pI = Math.floor((ts - sUE) / pDr);
+        if (pI < 0 || pI >= _.cPer) return;
+        var list = tPP[pI];
+        if (list.length < mPP) {
+            list.push([ts, pr]);
+            srAr(list, 1);
+        } else if (pr < list[mPP-1][1]) {
+            list[mPP-1] = [ts, pr];
+            srAr(list, 1);
         }
-        let raw = [];
-        let eler = [];
-        // Helper to read a number (int/float) starting at index i
-        function readNum(s, i) {
-            const L = s.length;
-            // skip whitespace and any non-number leading characters
-            while (i < L) {
-                const c = s.charCodeAt(i);
-                if ((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46) break; // 0-9, -, +, .
-                i++;
+    }
+    function prcR(raw) {
+        if (c.tPer <= 0) {
+            // min-max mode: collect all qualifying slots
+            for (var a = 0; a < raw.length; a++) {
+                var ts = raw[a][0];
+                var pric = raw[a][1];
+                var fee = fFee(ts);
+                if (pric - fee < c.lowR) {
+                    eler.push([ts, pric]);
+                    print(_.pId, "Energy price ", pric - fee, " EUR/MWh at ", new Date(ts * 1000).toISOString().slice(11,16) + " is less than min price and used for heating.");
+                }
             }
-            if (i >= L) return null;
-            const start = i;
-            while (i < L) {
-                const c = s.charCodeAt(i);
-                if ((c >= 48 && c <= 57) || c === 45 || c === 43 || c === 46 || c === 101 || c === 69) { // e/E for exponent
-                    i++;
-                } else break;
+        } else {
+            // period mode: add to top per period
+            for (var a = 0; a < raw.length; a++) {
+                aTT(raw[a][0], raw[a][1]);
             }
-            // substring of a few chars only (price/timestamp), cheap
-            const num = parseFloat(s.substring(start, i));
-            if (isNaN(num)) return null;
-            return { num: num, pos: i };
         }
-        // Scan the body for occurrences of "timestamp" then "price" and extract numbers
-        let pos = 0;
-        const tKey = "\"timestamp\"";
-        const pKey = "\"price\"";
-        while (true) {
-            let p = body.indexOf(tKey, pos);
-            if (p < 0) break;
-            let colon = body.indexOf(':', p + tKey.length);
-            if (colon < 0) break;
-            let r = readNum(body, colon + 1);
-            if (!r) break;
-            const ts = r.num;
-            pos = r.pos;
-            // find price key after timestamp
-            let p2 = body.indexOf(pKey, pos);
-            if (p2 < 0) break;
-            let colon2 = body.indexOf(':', p2 + pKey.length);
-            if (colon2 < 0) break;
-            let r2 = readNum(body, colon2 + 1);
-            if (!r2) break;
-            const pr = r2.num;
-            pos = r2.pos;
-            raw.push([ts, pr + fFee(ts)]);
-        }
-        // free the body string reference so GC can reclaim it sooner
-        body = null;
-        // Debug: show how many rows we got
-        print(_.pId, "Elering rows:", raw.length);
-        // Helper to process a validated raw price array (multiple of 24 entries)
-        function processRaw(pr) {
-            var slLen = 60; // default slot length in minutes
-            if (pr.length > 1) {
-                slLen = (pr[pr.length - 1][0] - pr[pr.length - 2][0]) / 60; // calculate actual slot length from data
+        raw = null;
+    }
+    function fchH(s, e, callback) {
+        var dSt = new Date(s * 1000).toISOString().slice(0, 16) + "Z";
+        var dEn = new Date(e * 1000).toISOString().slice(0, 16) + "Z";
+        var url = "https://dashboard.elering.ee/api/nps/price?fields=" + c.cnty + "&start=" + dSt + "&end=" + dEn;
+        print(_.pId, "Elering query: ", url);
+        Shelly.call("HTTP.GET", { url: url, timeout: 5, ssl_ca: "*" }, function (res, err) {
+            print(_.pId, "HTTP callback start");
+            if (err != 0 || res === null || res.code != 200 || !res.body) {
+                print(_.pId, "HTTP error");
+                hErr("Elering HTTP.GET error for half");
+                return;
             }
-            var sPHr = 60 / slLen; // slotsPerHour -> sPHr
-            _.tmr = slLen;
-            //store the timestamp into memory
-            _.tsPr = Math.floor(Date.now() / 1000.0);
-            print(_.pId, "We got market prices from Elering ", new Date().toString(), "slot len:", slLen, "min");
+            print(_.pId, "Before JSON.parse");
+            var data = JSON.parse(res.body).data[c.cnty];
+            print(_.pId, "After JSON.parse and data extraction");
+            var raw = [];
+            print(_.pId, "After raw = []");
+            for (var i = 0; i < data.length; i++) {
+                var item = data[i];
+                raw.push([item.timestamp, item.price + fFee(item.timestamp)]);
+            }
+            print(_.pId, "Raw entries:", raw.length);
+            print(_.pId, "After loop");
+            res = null;
+            print(_.pId, "After res = null");
+            prcR(raw);
+            print(_.pId, "After processRaw");
+            callback();
+            print(_.pId, "After callback");
+        });
+    }
+    function oAD() {
+        print(_.pId, "All 6h fetches done, finalizing...");
+        // Calculate slot length from first period if available
+        var sL = 60;
+        if (c.tPer > 0 && tPP[0].length > 1) {
+            sL = (tPP[0][1][0] - tPP[0][0][0]) / 60;
+        }
+        _.tmr = sL;
+        _.tsPr = Math.floor(Date.now() / 1000.0);
+        print(_.pId, "We got market prices from Elering ", new Date().toString(), "slot len:", sL, "min");
 
-            if (c.tPer <= 0) {
-                // Calculate schedules based on alwaysOnLowPrice.
-                for (var a = 0; a < pr.length; a++) {
-                    var ts = pr[a][0];
-                    var pric = pr[a][1];
+        if (c.tPer <= 0) {
+            if (!eler.length) {
+                print(_.pId, "No energy prices below min price level. No heating.");
+            }
+        } else {
+            var sPH = 60 / sL;
+            var nP = Math.ceil((new Date().getHours() % 23 + 2) / c.tPer);
+            for (var i = 0; i < _.cPer; i++) {
+                if (c.isFc && (i + 1) != nP) continue;
+                var list = tPP[i];
+                var nSl = _.hTim * sPH;
+                var hHr = Math.min(list.length, nSl);
+                for (var a = 0; a < list.length; a++) {
+                    var ts = list[a][0];
+                    var pric = list[a][1];
                     var fee = fFee(ts);
-                    if (pric - fee < c.lowR) { //if price - transferFee is less than min price
+                    if ((a < hHr || pric - fee < c.lowR) && !(pric - fee > c.higR)) {
                         eler.push([ts, pric]);
-                        print(_.pId, "Energy price ", pric - fee, " EUR/MWh at ", new Date(ts * 1000).toISOString().slice(11,16) + " is less than min price and used for heating.");
                     }
-                }
-                if (!eler.length) {
-                    print(_.pId, "No energy prices below min price level. No heating.");
-                }
-            } else {    // Calculate schedules based on the cheap slots in the heating period.
-                var numP = Math.ceil((new Date().getHours() % 23 + 2) / c.tPer);    //finds the current period for forecast calculation    
-
-                // Create an array for each heating period, sort, and push the prices
-                var sPPr = c.tPer * sPHr; // slotsPerPeriod -> sPPr
-                for (var i = 0; i < _.cPer; i++) {                              //loop through the periods
-                    if (c.isFc && (i + 1) != numP) { continue; }                //use only the current period in case of forecast, skip the rest
-                    var startSlot = i * sPPr;
-                    var endSlot = Math.min((i + 1) * sPPr, pr.length);
-                    var oneP = pr.slice(startSlot, endSlot);
-                    oneP = srAr(oneP, 1); //sort by price
-                    var nSlt = _.hTim * sPHr; // numSlotsToHeat -> nSlt
-
-                    var hHrs = Math.min(oneP.length, nSlt);     //finds max slots to heat in that period
-
-                    for (var a2 = 0; a2 < oneP.length; a2++) {
-                        var ts2 = oneP[a2][0];
-                        var pric2 = oneP[a2][1];
-                        var fee2 = fFee(ts2);
-                        if ((a2 < hHrs || pric2 - fee2 < c.lowR) && !(pric2 - fee2 > c.higR)) {
-                            eler.push([ts2, pric2]);
-                        }
-                    }
-                }
-                if (!eler.length) {
-                    print(_.pId, "Current configuration does not permit heating during any slots; it is likely that the AlwaysOffPrice value is set too low.")
                 }
             }
-            c.pack, pr = null;
-            _.manu = false;
-            fTmr();     //set default timer
-            fdSc(eler); //delete existing schedule and pass eler data to create schedule
-            eler = null;
+            if (!eler.length) {
+                print(_.pId, "Current configuration does not permit heating during any slots; it is likely that the AlwaysOffPrice value is set too low.");
+            }
         }
-
-        // Accept partial responses too (e.g., tomorrow not fully published yet). Only require at least 1 row.
-        if (raw.length === 0) {
-            hErr("Elering API returned 0 price entries.");
-            return;
-        }
-        processRaw(raw);
-    });
+        tPP = null;
+        c.pack = null;
+        _.manu = false;
+        fTmr();
+        fdSc(eler);
+        eler = null;
+    }
+    var h1S = sUE;
+    var h1E = sUE + 6 * 3600;
+    var h2S = h1E;
+    var h2E = h2S + 6 * 3600;
+    var h3S = h2E;
+    var h3E = h3S + 6 * 3600;
+    var h4S = h3E;
+    var h4E = eUE;
+    function oFHD() {
+        print(_.pId, "Fetched first 6h, waiting 5 seconds before second 6h...");
+        Timer.set(5000, false, function() {
+            fchH(h2S, h2E, oSHD);
+        });
+    }
+    function oSHD() {
+        print(_.pId, "Fetched second 6h, waiting 5 seconds before third 6h...");
+        Timer.set(5000, false, function() {
+            fchH(h3S, h3E, oTHD);
+        });
+    }
+    function oTHD() {
+        print(_.pId, "Fetched third 6h, waiting 5 seconds before fourth 6h...");
+        Timer.set(5000, false, function() {
+            fchH(h4S, h4E, oAD);
+        });
+    }
+    fchH(h1S, h1E, oFHD);
 }
 
 // Get Shelly timezone offset in seconds 

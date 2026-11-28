@@ -1,0 +1,13 @@
+{
+  "TimePeriod": 24,
+  "HeatingTime": 0,
+  "IsForecastUsed": true,
+  "EnergyProvider": "VORK5",
+  "AlwaysOnPrice": -100,
+  "AlwaysOffPrice": 300,
+  "InvertedRelay": false,
+  "RelayId": 0,
+  "Country": "ee",
+  "HeatingCurve": -1,
+  "ManualKVS": true
+}

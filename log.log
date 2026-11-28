@@ -1,0 +1,81 @@
+shos_rpc_inst.c:243     script.start [6755@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:12
+shelly_user_script.:203 JS RAM stat: initial: 131052 after: 131004, used: 48
+08:21:12
+Id1:  Initialized 4 period buffers
+08:21:12
+shelly_user_script.:219 JS RAM stat: after user code: 131052 after: 129488, used: 1564
+08:21:12
+shelly_notification:164 Status change of script:1: {"error_msg":null,"errors":[],"running":true}
+08:21:12
+Id1:  Time OK: Date: Thu Oct 16 2025 08:21:13 GMT+0300
+08:21:13
+shelly_ejs_timer.cpp:43 Timer 1 handle not found
+08:21:13
+shelly_ejs_rpc.cpp:41   Shelly.call KVS.Get {"key":"SmartHeatingConf1"}
+08:21:14
+shelly_ejs_rpc.cpp:41   Shelly.call KVS.Get {"key":"SmartHeatingSys1"}
+08:21:14
+shos_rpc_inst.c:243     KVS.Get [350205@RPC.LOCAL] via loopback 
+08:21:14
+shos_rpc_inst.c:243     KVS.Get [350567@RPC.LOCAL] via loopback 
+08:21:14
+Id1:  Adjusted optimization window start by -4 hours for data alignment
+08:21:15
+Id1:  Optimization window (Estonian local): Date: Wed Oct 15 2025 18:00:00 GMT+0300 to Date: Thu Oct 16 2025 22:00:00 GMT+0300
+08:21:15
+Id1:  Optimization window (UTC): Date: Wed Oct 15 2025 15:00:00 GMT+0300 to Date: Thu Oct 16 2025 19:00:00 GMT+0300
+08:21:15
+Id1:  Current Estonian local time: Date: Thu Oct 16 2025 11:21:15 GMT+0300
+08:21:15
+Id1:  Window 1 / 2 12h CSV URL: https://dashboard.elering.ee/api/nps/price/csv?fields=ee&start=2025-10-15T09:00Z&end=2025-10-15T
+08:21:15
+21:00Z
+08:21:15
+Id1:  About to call Shelly.call HTTP.GET for window 1 - RELIABILITY MODE
+08:21:15
+shelly_ejs_rpc.cpp:41   Shelly.call HTTP.GET {"url":"https://dashboard.elering.ee/api/nps/price/csv?fields=ee&start=2025-10-15T09:00Z&end=2025-10-15T21:00Z","timeout":10,"ssl_ca":"*"}
+08:21:15
+shos_rpc_inst.c:243     KVS.set [350738@RPC.LOCAL] via loopback 
+08:21:15
+shos_rpc_inst.c:243     HTTP.GET [351072@RPC.LOCAL] via loopback 
+08:21:15
+shos_http_client.cp:316 0x3fcc450c: HTTPS GET https://dashboard.elering.ee/api/nps/price/csv?fields=ee&start=2025-10-15T09:00Z&end=2025-10-15T21:00Z (CA *)
+08:21:15
+shelly_notification:164 Status change of sys: {"kvs_rev":3169}
+08:21:16
+Id1:  Config stored in KVS
+08:21:16
+shos_http_client.cp:656 0x3fcc450c: Finished; bytes 3799, code 200, redir 0/3, auth 0, status OK
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6756@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6757@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6758@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6759@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shelly_espruino.cpp:275 JS Error [5] out_of_memory out_of_memory used=911 peak=1768 total=943
+08:21:17
+shelly_user_script.:236 UserScript.HandleError (script:1) [5] out_of_memory out_of_memory
+08:21:17
+shelly_script.cpp:205   script:1 16.7% CPU utilization
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6766@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6767@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6768@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6769@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shos_rpc_inst.c:243     kvs.getmany [6770@d4398f64-de24-4d81-bdb2-d4428114e7df] via WS_in 10.1.1.9:60538
+08:21:17
+shelly_notification:164 Status change of script:1: {"error_msg":null,"errors":["out_of_memory"],"running":false}
+08:21:17
+shelly_ejs_rpc.cpp:41   Shelly.call KVS.Get {"key":"SmartHeatingSys1"}
+08:21:17
+shelly_script.cpp:205   script:2 0.7% CPU utilization
+08:21:17
+shos_rpc_inst.c:243     KVS.Get [351489@RPC.LOCAL] via loopback 
